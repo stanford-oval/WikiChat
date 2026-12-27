@@ -10,41 +10,39 @@ from retrieval.retrieval_commons import QueryResult, SearchResultBlock
 tokenizer = tiktoken.encoding_for_model("gpt-4o")
 
 
+def _set_jaccard(left: set[int], right: set[int]) -> float:
+    shared = len(left & right)
+    union_size = len(left) + len(right) - shared
+    return shared / union_size if union_size else 0
+
+
 def jaccard_similarity(tokens1: list[int], tokens2: list[int]) -> float:
-    """Compute Jaccard similarity between two tokenized strings"""
-    set1 = set(tokens1)
-    set2 = set(tokens2)
-
-    intersection = set1.intersection(set2)
-    union = set1.union(set2)
-
-    # Return the Jaccard similarity
-    return len(intersection) / len(union) if len(union) > 0 else 0
+    """Compute Jaccard similarity between two tokenized strings."""
+    return _set_jaccard(set(tokens1), set(tokens2))
 
 
 def deduplicate_search_results(
     results: list[SearchResultBlock],
 ) -> list[SearchResultBlock]:
+    """Skip results with Jaccard similarity of at least 0.8 to a retained result."""
     tokenized_contents = tokenizer.encode_batch([r.content for r in results])
-    deduplicated_indices = []
-    for j in range(len(results)):
-        similarity = 0
-        for idx in deduplicated_indices:
-            similarity = max(
-                similarity,
-                jaccard_similarity(tokenized_contents[j], tokenized_contents[idx]),
-            )
-            if similarity > 0.8:
-                break
-        if similarity < 0.8:
-            deduplicated_indices.append(j)
-    deduplicated_results = [results[i] for i in deduplicated_indices]
-    # logger.info(
-    #     f"Before deduplication: {len(results)} results, after deduplication: {len(deduplicated_results)} results"
-    # )
-    assert len(deduplicated_results) <= len(results)
-
-    return deduplicated_results
+    retained = []
+    retained_sets = []
+    threshold = 0.8
+    for result, tokens in zip(results, tokenized_contents):
+        current = set(tokens)
+        # Jaccard similarity cannot exceed the smaller size divided by the larger.
+        lower = threshold * len(current)
+        upper = len(current) / threshold
+        if any(
+            lower <= len(previous) <= upper
+            and _set_jaccard(current, previous) >= threshold
+            for previous in retained_sets
+        ):
+            continue
+        retained.append(result)
+        retained_sets.append(current)
+    return retained
 
 
 class DialogueTurn(BaseModel):
